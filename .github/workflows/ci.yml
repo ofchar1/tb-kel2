@@ -1,41 +1,39 @@
 
-name: BatikMart CI
+name: ci-cd
 
 on:
   push:
-    branches:
-      - main
-      - "ci/**"
-      - "test/**"
+    branches: [main]
   pull_request:
-    branches:
-      - main
-
-permissions:
-  contents: read
-  packages: write
+    branches: [main]
 
 jobs:
-  build:
-    name: Validate PHP and Build Docker
+  build-test-deploy:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
-      - name: Setup PHP
-        uses: shivammathur/setup-php@v2
-        with:
-          php-version: "8.4"
-          extensions: pdo_pgsql
-          coverage: none
+      - name: Nama image
+        run: |
+          REPO="${GITHUB_REPOSITORY,,}"
+          echo "IMAGE=ghcr.io/$REPO:${GITHUB_SHA::7}" >> "$GITHUB_ENV"
 
-      - name: Validate Composer
-        run: composer validate --no-check-publish
+      - name: Build
+        run: docker build -t "$IMAGE" .
 
-      - name: Check PHP syntax
-        run: php -l index.php
+      - name: Test
+        run: |
+          docker compose up -d --wait
+          curl -fsS --retry 3 --retry-connrefused localhost:8080/health
 
-      - name: Build Docker image
-        run: docker build -t batikmart-app:${{ github.sha }} .
+      - name: Push ke GHCR
+        if: github.event_name == 'push'
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" \
+            | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "$IMAGE"
